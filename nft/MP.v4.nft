@@ -1,0 +1,11 @@
+# Contains data from IP to Country Lite by DB-IP.com (https://db-ip.com), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country.
+add table inet geo
+add set inet geo mp_v4 { type ipv4_addr; flags interval; auto-merge; }
+flush set inet geo mp_v4
+add element inet geo mp_v4 {
+  49.128.104.0/23,
+  49.128.106.0/24,
+  150.228.213.0/24,
+  172.225.241.0/24,
+  179.65.128.0/23
+}

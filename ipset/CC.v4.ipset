@@ -1,0 +1,9 @@
+# Contains data from IP to Country Lite by DB-IP.com (https://db-ip.com), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country.
+create geo-cc-v4 hash:net family inet maxelem 65536 -exist
+flush geo-cc-v4
+add geo-cc-v4 45.138.10.4/30 -exist
+add geo-cc-v4 45.138.10.8/29 -exist
+add geo-cc-v4 45.138.10.16/28 -exist
+add geo-cc-v4 45.138.10.32/27 -exist
+add geo-cc-v4 45.138.10.64/26 -exist
+add geo-cc-v4 45.138.10.128/25 -exist
