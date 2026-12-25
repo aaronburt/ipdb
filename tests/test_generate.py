@@ -31,6 +31,71 @@ def write(tmp, text, name="in.csv", gz=False):
     return p
 
 
+COUNTRY_V4 = '''"1.0.0.0","1.0.0.255","GB"
+"1.0.4.0","1.0.7.255","GB"
+"1.0.8.0","1.0.8.255","FR"
+'''
+
+ASN = '''"1.0.0.0","1.0.0.255","100","Alpha"
+"1.0.4.0","1.0.8.255","200","Beta"
+"2001:db8::","2001:db8::ff","100","Alpha"
+'''
+
+
+def build_with_providers(tmp, providers, asn=ASN):
+    out = Path(tmp) / "out"
+    rc = generate.main([
+        "--input", str(write(tmp, COUNTRY_V4)), "--out", str(out), "--min-countries", "1",
+        "--asn-input", str(write(tmp, asn, "asn.csv")),
+        "--providers", str(write(tmp, json.dumps(providers), "providers.json")),
+    ])
+    return rc, out
+
+
+def ranges_in(path):
+    return [line.split('"')[1] for line in path.read_text().splitlines() if line.startswith('          - ')]
+
+
+class ProviderTests(unittest.TestCase):
+    def test_provider_files_stay_inside_country(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = build_with_providers(t, {"GB": {"alpha": [100], "beta": [200]}})
+            self.assertEqual(rc, 0)
+            folder = out / "traefik/providers/GB"
+            self.assertEqual(ranges_in(folder / "alpha.v4.yml"), ["1.0.0.0/24"])
+            self.assertEqual(ranges_in(folder / "beta.v4.yml"), ["1.0.4.0/22"])
+            self.assertEqual(ranges_in(folder / "all.v4.yml"), ["1.0.4.0/22", "1.0.0.0/24"])
+            self.assertIn("geo-allow-gb-alpha:", (folder / "alpha.v4.yml").read_text())
+            self.assertIn("geo-allow-gb-providers:", (folder / "all.v4.yml").read_text())
+            self.assertIn("IP to ASN Lite", (folder / "all.v4.yml").read_text())
+            m = json.loads((out / "manifest.json").read_text())
+            self.assertEqual(m["providers"]["GB"], {"alpha": 1, "beta": 1, "all": 2})
+            self.assertEqual(len(m["asn_source"]["sha256"]), 64)
+            self.assertIn("traefik/providers/GB/all.v4.yml", m["files"])
+
+    def test_v4_country_file_is_largest_first(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = build_with_providers(t, {"GB": {"alpha": [100]}})
+            path = out / "traefik/GB.v4.yml"
+            self.assertEqual(ranges_in(path), ["1.0.4.0/22", "1.0.0.0/24"])
+            self.assertIn("    geo-allow-gb:", path.read_text())
+            self.assertEqual(ranges_in(out / "traefik/GB.yml"), ["1.0.0.0/24", "1.0.4.0/22"])
+
+    def test_provider_without_ranges_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = build_with_providers(t, {"GB": {"alpha": [100], "gone": [999]}})
+            self.assertEqual(rc, 1)
+            self.assertFalse(out.exists())
+
+    def test_reserved_provider_name_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, _ = build_with_providers(t, {"GB": {"all": [100]}})
+            self.assertEqual(rc, 1)
+
+    def test_shipped_provider_config_is_valid(self):
+        self.assertIn("bt", generate.load_providers(generate.PROVIDERS_FILE)["GB"])
+
+
 class GenerateTests(unittest.TestCase):
     def test_merge_and_cidr(self):
         with tempfile.TemporaryDirectory() as t:

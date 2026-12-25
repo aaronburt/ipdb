@@ -1,0 +1,18 @@
+{
+  "GB": {
+    "bt": [2856],
+    "plusnet": [6871],
+    "sky": [5607],
+    "virgin-media": [5089],
+    "talktalk": [13285, 8586],
+    "vodafone": [25135, 5378, 25310],
+    "three": [206067],
+    "o2": [35228],
+    "zen": [13037],
+    "hyperoptic": [56478],
+    "community-fibre": [201838],
+    "youfibre": [212655],
+    "kcom": [12390],
+    "gigaclear": [56329]
+  }
+}

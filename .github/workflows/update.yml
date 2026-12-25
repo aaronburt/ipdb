@@ -52,30 +52,37 @@ jobs:
           set -euo pipefail
           this_month="$(date -u +%Y-%m)"
           last_month="$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m)"
+          fetch_month() {
+            curl -fsSL --retry 3 --retry-delay 5 -o work/source.csv.gz "https://download.db-ip.com/free/dbip-country-lite-$1.csv.gz" \
+              && curl -fsSL --retry 3 --retry-delay 5 -o work/asn.csv.gz "https://download.db-ip.com/free/dbip-asn-lite-$1.csv.gz"
+          }
           found=""
           for ym in "$this_month" "$last_month"; do
-            url="https://download.db-ip.com/free/dbip-country-lite-${ym}.csv.gz"
-            if curl -fsSL --retry 3 --retry-delay 5 -o work/source.csv.gz "$url"; then
+            if fetch_month "$ym"; then
               found="$ym"; break
             fi
-            echo "Not available: $url"
+            echo "Not available: $ym"
           done
           if [ -z "$found" ]; then
-            echo "::error::Could not download a DB-IP country file for $this_month or $last_month"
+            echo "::error::Could not download the DB-IP files for $this_month or $last_month"
             exit 1
           fi
-          gzip -t work/source.csv.gz
+          gzip -t work/source.csv.gz work/asn.csv.gz
+          url="https://download.db-ip.com/free/dbip-country-lite-${found}.csv.gz"
+          asn_url="https://download.db-ip.com/free/dbip-asn-lite-${found}.csv.gz"
           sha="$(sha256sum work/source.csv.gz | cut -d' ' -f1)"
-          prev="$(python3 -I -c "import json;print(json.load(open('work/prev-manifest.json')).get('source',{}).get('sha256',''))")"
+          asn_sha="$(sha256sum work/asn.csv.gz | cut -d' ' -f1)"
+          prev="$(python3 -I -c "import json;m=json.load(open('work/prev-manifest.json'));print(m.get('source',{}).get('sha256','')+' '+m.get('asn_source',{}).get('sha256',''))")"
           echo "month=$found" >> "$GITHUB_OUTPUT"
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "asn_url=$asn_url" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if [ "$sha" = "$prev" ] && [ "$FORCE" != "true" ]; then
+          if [ "$sha $asn_sha" = "$prev" ] && [ "$FORCE" != "true" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Source unchanged ($found, $sha). Nothing to do."
+            echo "Sources unchanged ($found). Nothing to do."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "New source: $found ($sha)"
+            echo "New source: $found ($sha, ASN $asn_sha)"
           fi
 
       - name: Generate lists
@@ -84,6 +91,8 @@ jobs:
           python -I scripts/generate.py \
             --input work/source.csv.gz \
             --source-url "${{ steps.dl.outputs.url }}" \
+            --asn-input work/asn.csv.gz \
+            --asn-source-url "${{ steps.dl.outputs.asn_url }}" \
             --out work/out
 
       - name: Publish to the data branch
@@ -100,7 +109,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -q -m "Update lists from DB-IP ${MONTH} (source sha256 ${SHA:0:12})" \
-            -m "Contains data from IP to Country Lite by DB-IP.com, CC BY 4.0. Modified: merged, converted to CIDR, grouped by country."
+            -m "Contains data from IP to Country Lite by DB-IP.com, CC BY 4.0. Modified: merged, converted to CIDR, grouped by country. Provider lists also use IP to ASN Lite by DB-IP.com."
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           git -c "http.extraheader=AUTHORIZATION: basic $auth" \
@@ -132,7 +141,7 @@ jobs:
           cat > ../notes.md <<NOTES
           Country lists generated from DB-IP IP to Country Lite (${MONTH}).
 
-          Contains data from [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) by [DB-IP.com](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country.
+          Contains data from [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) by [DB-IP.com](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country. Provider lists also use IP to ASN Lite by DB-IP.com, under the same licence.
 
           <a href='https://db-ip.com'>IP Geolocation by DB-IP</a>
           NOTES
