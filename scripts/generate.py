@@ -16,6 +16,9 @@ from pathlib import Path
 
 CONTINENTS = {"AF", "AN", "AS", "EU", "NA", "OC", "SA"}
 CC_RE = re.compile(r"^[A-Z]{2}$")
+SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+COMBINED = "all"
+PROVIDERS_FILE = Path(__file__).resolve().parent / "providers.json"
 SKIP_CODES = {"ZZ", "XX"}
 OUTPUT_DIRS = ("lists", "nginx", "traefik", "ipset", "nft")
 HEADER_COUNTRY_COLUMNS = ("country_code", "country", "countrycode")
@@ -25,7 +28,11 @@ ATTRIBUTION = (
     "licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). "
     "Modified: IP ranges merged, converted to CIDR blocks and grouped by country."
 )
-ATTRIBUTION_FILE = "IP Geolocation by DB-IP (https://db-ip.com)\n\n" + ATTRIBUTION + "\n"
+ASN_ATTRIBUTION = (
+    "Provider lists also contain data from IP to ASN Lite by DB-IP.com (https://db-ip.com), "
+    "licensed under CC BY 4.0. Modified: matched against country ranges and grouped by provider."
+)
+ATTRIBUTION_FILE = "IP Geolocation by DB-IP (https://db-ip.com)\n\n" + ATTRIBUTION + "\n" + ASN_ATTRIBUTION + "\n"
 FAMILIES = ((4, "inet", "ipv4_addr"), (6, "inet6", "ipv6_addr"))
 
 
@@ -128,6 +135,77 @@ def build(path: Path, allow_overlap: bool = False):
     return data, {"rows": rows, "overlaps": overlaps}
 
 
+def load_providers(path: Path):
+    config = json.loads(path.read_text(encoding="utf-8"))
+    for cc, providers in config.items():
+        if not CC_RE.match(cc) or not providers:
+            raise ValueError(f"bad provider country {cc!r}")
+        for slug, asns in providers.items():
+            if not SLUG_RE.match(slug) or slug == COMBINED:
+                raise ValueError(f"bad provider name {slug!r}")
+            if not asns or not all(isinstance(a, int) and a > 0 for a in asns):
+                raise ValueError(f"provider {slug!r} needs a list of AS numbers")
+    return config
+
+
+def read_asn_ranges(path: Path, wanted: set[int]):
+    found = defaultdict(list)
+    with open_text(path) as fh:
+        for lineno, row in enumerate(csv.reader(fh), 1):
+            if not row:
+                continue
+            try:
+                start = ipaddress.ip_address(row[0].strip())
+                end = ipaddress.ip_address(row[1].strip())
+                asn = int(row[2])
+            except (ValueError, IndexError):
+                raise ValueError(f"ASN line {lineno}: bad row {row!r}") from None
+            if start.version != end.version or start > end:
+                raise ValueError(f"ASN line {lineno}: bad range {start}-{end}")
+            if start.version == 4 and asn in wanted:
+                found[asn].append((int(start), int(end)))
+    return found
+
+
+def intersect(a, b):
+    out = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        start = max(a[i][0], b[j][0])
+        end = min(a[i][1], b[j][1])
+        if start <= end:
+            out.append([start, end])
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
+def largest_first(nets):
+    return sorted(nets, key=lambda n: (n.prefixlen, int(n.network_address)))
+
+
+def build_providers(data, asn_path: Path, config):
+    wanted = {a for providers in config.values() for asns in providers.values() for a in asns}
+    ranges = read_asn_ranges(asn_path, wanted)
+    result = {}
+    for cc, providers in config.items():
+        if cc not in data:
+            raise ValueError(f"no country data for provider country {cc}")
+        country = merge((int(n.network_address), int(n.broadcast_address)) for n in data[cc][4])
+        combined = []
+        result[cc] = {}
+        for slug, asns in providers.items():
+            matched = intersect(country, merge(r for a in asns for r in ranges.get(a, [])))
+            if not matched:
+                raise ValueError(f"provider {cc}/{slug} has no ranges; check its AS numbers {asns}")
+            combined.extend(matched)
+            result[cc][slug] = largest_first(to_cidrs(matched, 4))
+        result[cc][COMBINED] = largest_first(to_cidrs(merge(combined), 4))
+    return result
+
+
 def write_lines(path: Path, lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -149,15 +227,23 @@ def write_nginx(out: Path, cc: str, cidrs: list[str]):
     write_lines(out / f"nginx/deny/{cc}.conf", header() + [f"deny {c};" for c in cidrs])
 
 
-def write_traefik(out: Path, cc: str, cidrs: list[str]):
-    lines = header() + [
+def write_traefik(path: Path, name: str, cidrs: list[str], head: list[str] | None = None):
+    lines = (head or header()) + [
         "http:",
         "  middlewares:",
-        f"    geo-allow-{cc.lower()}:",
+        f"    {name}:",
         "      ipAllowList:",
         "        sourceRange:",
     ]
-    write_lines(out / f"traefik/{cc}.yml", lines + [f'          - "{c}"' for c in cidrs])
+    write_lines(path, lines + [f'          - "{c}"' for c in cidrs])
+
+
+def write_providers(providers, out: Path):
+    head = header() + [f"# {ASN_ATTRIBUTION}"]
+    for cc, lists in providers.items():
+        for slug, nets in lists.items():
+            name = f"geo-allow-{cc.lower()}-{'providers' if slug == COMBINED else slug}"
+            write_traefik(out / f"traefik/providers/{cc}/{slug}.v4.yml", name, [str(n) for n in nets], head)
 
 
 def write_firewall(out: Path, cc: str, nets: dict[int, list[str]]):
@@ -202,7 +288,10 @@ def write_outputs(data, out: Path):
             continue
         write_plain(out, cc, nets)
         write_nginx(out, cc, cidrs)
-        write_traefik(out, cc, cidrs)
+        name = f"geo-allow-{cc.lower()}"
+        write_traefik(out / f"traefik/{cc}.yml", name, cidrs)
+        if families[4]:
+            write_traefik(out / f"traefik/{cc}.v4.yml", name, [str(n) for n in largest_first(families[4])])
         write_firewall(out, cc, nets)
         geo_map.extend(f"    {c} {cc};" for c in cidrs)
 
@@ -237,7 +326,8 @@ def write_checksums(out: Path):
     (out / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
 
-def write_manifest(data, out: Path, src: Path, source_url: str, stats, generated_at: str):
+def write_manifest(data, out: Path, src: Path, source_url: str, stats, generated_at: str,
+                   providers=None, asn_src: Path | None = None, asn_url: str = ""):
     files = {p.relative_to(out).as_posix(): sha256_file(p) for p in output_files(out) if p.name != "manifest.json"}
     manifest = {
         "attribution": ATTRIBUTION,
@@ -252,6 +342,15 @@ def write_manifest(data, out: Path, src: Path, source_url: str, stats, generated
         "countries": {cc: {"v4_cidrs": len(f[4]), "v6_cidrs": len(f[6])} for cc, f in data.items()},
         "files": files,
     }
+    if providers:
+        manifest["asn_source"] = {
+            "name": "DB-IP IP to ASN Lite",
+            "url": asn_url,
+            "file": asn_src.name,
+            "sha256": sha256_file(asn_src),
+        }
+        manifest["providers"] = {cc: {slug: len(n) for slug, n in lists.items()} for cc, lists in providers.items()}
+        manifest["attribution"] = f"{ATTRIBUTION} {ASN_ATTRIBUTION}"
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
 
@@ -261,6 +360,9 @@ def parse_args(argv):
     p.add_argument("--input", required=True, type=Path, help="DB-IP country CSV (.csv or .csv.gz)")
     p.add_argument("--out", required=True, type=Path, help="output directory")
     p.add_argument("--source-url", default="", help="recorded in manifest.json")
+    p.add_argument("--asn-input", type=Path, help="DB-IP ASN CSV (.csv or .csv.gz); adds provider lists")
+    p.add_argument("--asn-source-url", default="", help="recorded in manifest.json")
+    p.add_argument("--providers", default=PROVIDERS_FILE, type=Path, help="AS numbers for each provider")
     p.add_argument("--min-countries", type=int, default=150, help="fail if fewer countries are found")
     p.add_argument("--allow-overlap", action="store_true", help="continue when ranges overlap across countries")
     p.add_argument("--generated-at", default=None, help="override the manifest timestamp")
@@ -271,6 +373,9 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     try:
         data, stats = build(args.input, args.allow_overlap)
+        providers = None
+        if args.asn_input and len(data) >= args.min_countries:
+            providers = build_providers(data, args.asn_input, load_providers(args.providers))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -278,8 +383,11 @@ def main(argv=None) -> int:
         print(f"error: only {len(data)} countries found (min {args.min_countries}); refusing to write", file=sys.stderr)
         return 1
     write_outputs(data, args.out)
+    if providers:
+        write_providers(providers, args.out)
     generated_at = args.generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    write_manifest(data, args.out, args.input, args.source_url, stats, generated_at)
+    write_manifest(data, args.out, args.input, args.source_url, stats, generated_at,
+                   providers, args.asn_input, args.asn_source_url)
     write_checksums(args.out)
     print(f"wrote {len(data)} countries from {stats['rows']} rows to {args.out}")
     return 0

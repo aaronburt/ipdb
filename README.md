@@ -21,6 +21,8 @@ Every file on the branch is available at a raw URL and always has the latest com
 | IPv4 + IPv6 | `https://raw.githubusercontent.com/aaronburt/ipdb/data/lists/all/GB.txt` |
 | IPv4 only | `https://raw.githubusercontent.com/aaronburt/ipdb/data/lists/v4/GB.txt` |
 | IPv6 only | `https://raw.githubusercontent.com/aaronburt/ipdb/data/lists/v6/GB.txt` |
+| Traefik, IPv4 only | `https://raw.githubusercontent.com/aaronburt/ipdb/data/traefik/GB.v4.yml` |
+| Traefik, UK providers | `https://raw.githubusercontent.com/aaronburt/ipdb/data/traefik/providers/GB/all.v4.yml` |
 
 **Everything** (zip of all formats): `https://github.com/aaronburt/ipdb/releases/latest/download/country-lists.zip`
 
@@ -30,7 +32,8 @@ Every file on the branch is available at a raw URL and always has the latest com
 |---|---|
 | `lists/` | Plain CIDRs, one per line. Works with almost anything. |
 | `nginx/` | `geo-country.conf` map, plus `allow/` and `deny/` includes |
-| `traefik/` | `ipAllowList` middleware, one file per country |
+| `traefik/` | `ipAllowList` middleware per country: `GB.yml` (IPv4 and IPv6) and `GB.v4.yml` (IPv4 only, largest ranges first) |
+| `traefik/providers/` | IPv4 `ipAllowList` middleware per internet provider, UK only |
 | `ipset/` | `ipset restore` files (`hash:net`) |
 | `nft/` | nftables sets |
 | `manifest.json` | Source version, counts per country and file hashes |
@@ -99,6 +102,16 @@ Then use `@gb_v4` in your rules, e.g. `ip saddr != @gb_v4 drop`.
 
 > Big countries have tens of thousands of ranges. In nginx, prefer the `geo` map over large `allow`/`deny` files.
 
+## Smaller Traefik lists
+
+Traefik checks an allowlist one range at a time, so shorter lists with the largest ranges first are faster.
+
+`GB.v4.yml` defines the same `geo-allow-gb` middleware as `GB.yml`, so swap one for the other and keep only one in your directory. Visitors connecting over IPv6 are refused by any IPv4-only list.
+
+`traefik/providers/GB/` has one file per provider (middleware `geo-allow-gb-<provider>`) and `all.v4.yml` with every listed provider together (`geo-allow-gb-providers`). To allow several providers use `all.v4.yml`: two allowlist middlewares on one router must both match, so chaining them blocks everyone.
+
+Anyone on a network that is not listed is refused, including offices, VPNs and smaller providers. The providers and their AS numbers are in [`scripts/providers.json`](scripts/providers.json). After editing it, run the workflow with `force`.
+
 ## Verify downloads
 
 Every file has a matching `.sha256`, so a script can check a download before using it:
@@ -117,10 +130,12 @@ The hashes come from the same place as the files, so they catch broken downloads
 
 Every Monday a [GitHub Actions workflow](.github/workflows/update.yml) downloads the latest DB-IP file and compares its checksum to the last build. If nothing changed, it stops. If there's a new release, it merges the ranges into minimal CIDR blocks, regenerates every format, and publishes them to the `data` branch and a new [release](https://github.com/aaronburt/ipdb/releases).
 
+Provider lists are the country ranges that DB-IP's [IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) assigns to each provider's AS numbers. If a provider ends up with no ranges, the run fails and the published files stay as they are.
+
 To run it locally (Python 3.9+, no dependencies):
 
 ```sh
-python scripts/generate.py --input dbip-country-lite-YYYY-MM.csv.gz --out out
+python scripts/generate.py --input dbip-country-lite-YYYY-MM.csv.gz --asn-input dbip-asn-lite-YYYY-MM.csv.gz --out out
 python tests/test_generate.py
 ```
 
@@ -132,4 +147,4 @@ DB-IP Lite is a free, reduced-accuracy version of DB-IP's commercial data. Some 
 
 <a href='https://db-ip.com'>IP Geolocation by DB-IP</a>
 
-The lists are derived from [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) by [DB-IP.com](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: ranges merged, converted to CIDR and grouped by country. The generated data is shared under the same license, so if you redistribute it, keep this attribution. This project is not affiliated with or endorsed by DB-IP.
+The lists are derived from [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) by [DB-IP.com](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Provider lists also derive from [IP to ASN Lite](https://db-ip.com/db/download/ip-to-asn-lite) under the same licence. Changes: ranges merged, converted to CIDR and grouped by country and provider. The generated data is shared under the same license, so if you redistribute it, keep this attribution. This project is not affiliated with or endorsed by DB-IP.
