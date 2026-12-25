@@ -1,0 +1,36 @@
+# Contains data from IP to Country Lite by DB-IP.com (https://db-ip.com), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country.
+# Provider lists also contain data from IP to ASN Lite by DB-IP.com (https://db-ip.com), licensed under CC BY 4.0. Modified: matched against country ranges and grouped by provider.
+http:
+  middlewares:
+    geo-allow-gb-o2:
+      ipAllowList:
+        sourceRange:
+          - "87.194.0.0/16"
+          - "93.97.0.0/16"
+          - "158.230.0.0/17"
+          - "46.233.96.0/19"
+          - "46.233.80.0/20"
+          - "82.132.160.0/20"
+          - "82.132.224.0/20"
+          - "82.132.176.0/21"
+          - "82.132.216.0/21"
+          - "82.132.240.0/21"
+          - "46.233.76.0/22"
+          - "82.132.184.0/22"
+          - "82.132.212.0/22"
+          - "158.230.200.0/22"
+          - "185.79.104.0/22"
+          - "46.233.74.0/23"
+          - "82.132.138.0/23"
+          - "82.132.144.0/23"
+          - "82.132.198.0/23"
+          - "82.132.210.0/23"
+          - "82.132.248.0/23"
+          - "46.233.64.0/24"
+          - "46.233.66.0/24"
+          - "46.233.71.0/24"
+          - "46.233.73.0/24"
+          - "82.132.253.0/24"
+          - "185.132.84.0/24"
+          - "46.233.72.0/25"
+          - "46.233.70.192/26"

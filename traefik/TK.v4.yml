@@ -1,0 +1,11 @@
+# Contains data from IP to Country Lite by DB-IP.com (https://db-ip.com), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified: IP ranges merged, converted to CIDR blocks and grouped by country.
+http:
+  middlewares:
+    geo-allow-tk:
+      ipAllowList:
+        sourceRange:
+          - "27.96.24.0/21"
+          - "14.1.92.0/23"
+          - "194.0.38.0/23"
+          - "194.0.40.0/23"
+          - "172.225.245.0/24"
