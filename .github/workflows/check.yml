@@ -1,0 +1,36 @@
+name: Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        run: python -I tests/test_generate.py
+
+      - name: Build from the latest DB-IP release without publishing
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          found=""
+          for ym in "$(date -u +%Y-%m)" "$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m)"; do
+            if curl -fsSL --retry 3 -o work/source.csv.gz "https://download.db-ip.com/free/dbip-country-lite-${ym}.csv.gz" \
+              && curl -fsSL --retry 3 -o work/asn.csv.gz "https://download.db-ip.com/free/dbip-asn-lite-${ym}.csv.gz"; then
+              found="$ym"; break
+            fi
+          done
+          test -n "$found"
+          python -I scripts/generate.py --input work/source.csv.gz --asn-input work/asn.csv.gz --out work/out
+          python -I scripts/report.py work/out work/asn.csv.gz
